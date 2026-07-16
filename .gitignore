@@ -1,0 +1,32 @@
+# --- 通用 ---
+.DS_Store
+*.log
+*.swp
+.idea/
+.vscode/
+*.iml
+
+# --- 后端 ---
+backend/target/
+backend/.mvn/*
+!backend/.mvn/wrapper/
+backend/.mvn/wrapper/*
+!backend/.mvn/wrapper/maven-wrapper.properties
+
+# --- 前端 ---
+frontend/node_modules/
+frontend/dist/
+frontend/.eslintcache
+frontend/stats.html
+.pnpm-store/
+
+# --- 本地环境 ---
+.env
+.env.local
+*.local
+*.pem
+*.p12
+*.jks
+backups/
+venv/
+.claude/

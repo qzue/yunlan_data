@@ -1,0 +1,31 @@
+groups:
+  - name: yunlan-production
+    rules:
+      - alert: YunlanBackendDown
+        expr: up{job="yunlan-backend"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 云揽后端不可用
+      - alert: YunlanHighErrorRate
+        expr: sum(rate(http_server_requests_seconds_count{job="yunlan-backend",status=~"5.."}[5m])) / clamp_min(sum(rate(http_server_requests_seconds_count{job="yunlan-backend"}[5m])), 0.001) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 后端 5xx 比例持续超过 5%
+      - alert: YunlanHighJvmHeapUsage
+        expr: sum(jvm_memory_used_bytes{job="yunlan-backend",area="heap"}) / clamp_min(sum(jvm_memory_max_bytes{job="yunlan-backend",area="heap"}), 1) > 0.85
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: JVM 堆内存持续超过 85%
+      - alert: YunlanDbPoolNearExhaustion
+        expr: hikaricp_connections_active{job="yunlan-backend"} / clamp_min(hikaricp_connections_max{job="yunlan-backend"}, 1) > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 数据库连接池使用率持续超过 85%

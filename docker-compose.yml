@@ -1,0 +1,118 @@
+# 云揽 · 数据统计看板平台 一键启动
+#
+#   docker compose up -d
+#   生产：复制 .env.example 为 .env 并填入强随机密钥，然后 docker compose up -d
+#   演示：docker compose --env-file docker-compose.demo.env -f docker-compose.yml -f docker-compose.demo.yml up -d
+#
+# 生产配置没有默认密码；缺少必填变量时 Compose 会直接拒绝启动。
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  mysql:
+    logging: *default-logging
+    image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: yunlan
+      MYSQL_USER: ${DB_USERNAME:-yunlan_app}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?请设置 DB_PASSWORD}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    volumes:
+      # 生产基线明确排除 10_demo_data.sql；后续升级由后端 Flyway 迁移执行。
+      - ./sql/00_database.sql:/docker-entrypoint-initdb.d/00_database.sql:ro
+      - ./sql/01_system.sql:/docker-entrypoint-initdb.d/01_system.sql:ro
+      - ./sql/02_dim.sql:/docker-entrypoint-initdb.d/02_dim.sql:ro
+      - ./sql/03_ods.sql:/docker-entrypoint-initdb.d/03_ods.sql:ro
+      - ./sql/04_dwd.sql:/docker-entrypoint-initdb.d/04_dwd.sql:ro
+      - ./sql/05_dws.sql:/docker-entrypoint-initdb.d/05_dws.sql:ro
+      - ./sql/06_ads.sql:/docker-entrypoint-initdb.d/06_ads.sql:ro
+      - ./sql/07_biz_data.sql:/docker-entrypoint-initdb.d/07_biz_data.sql:ro
+      - ./sql/08_init_base.sql:/docker-entrypoint-initdb.d/08_init_base.sql:ro
+      - ./sql/09_init_permission.sql:/docker-entrypoint-initdb.d/09_init_permission.sql:ro
+      - yunlan-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      # 首次初始化会短暂启动并关闭临时 MySQL，避免在该窗口误判为已就绪。
+      start_period: 30s
+
+  redis:
+    logging: *default-logging
+    image: redis:7-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
+    # 运行时从容器环境展开，避免将 Redis 密码直接写入镜像命令参数。
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$${REDIS_PASSWORD}\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}
+    volumes:
+      - yunlan-redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    logging: *default-logging
+    build: ./backend
+    # 数据库启动或短暂重启期间连接失败时自动恢复。
+    restart: on-failure:5
+    environment:
+      DB_HOST: mysql
+      DB_USERNAME: ${DB_USERNAME:-yunlan_app}
+      DB_PASSWORD: ${DB_PASSWORD:?请设置 DB_PASSWORD}
+      DB_SSL_MODE: ${DB_SSL_MODE:-PREFERRED}
+      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: ${DB_ALLOW_PUBLIC_KEY_RETRIEVAL:-false}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?请设置至少 32 字符的 JWT_SECRET}
+      JWT_EXPIRE_HOURS: ${JWT_EXPIRE_HOURS:-2}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      CORS_ALLOWED_ORIGIN_PATTERNS: ${CORS_ALLOWED_ORIGIN_PATTERNS:-http://localhost:*,http://127.0.0.1:*}
+      # Compose 中后端不暴露宿主机端口，入口 Nginx/Caddy 会覆盖转发头，因此可安全信任。
+      TRUST_PROXY_HEADERS: "true"
+      API_RATE_LIMIT_PER_MINUTE: ${API_RATE_LIMIT_PER_MINUTE:-600}
+      TZ: Asia/Shanghai
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  frontend:
+    logging: *default-logging
+    build:
+      context: ./frontend
+      args:
+        VITE_DEMO_MODE: "false"
+    ports:
+      # 默认只允许本机访问；公网生产流量必须经过 HTTPS 网关。
+      - "127.0.0.1:${WEB_PORT:-8081}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  yunlan-mysql-data:
+  yunlan-redis-data:

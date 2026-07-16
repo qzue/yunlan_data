@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunlan.analysis.mapper.SalesMapper">
+
+  <sql id="dataPermission">
+    <if test="p != null and !p.allData">
+      <if test="p.salesUserIds != null and p.salesUserIds.size() > 0">
+        AND sales_user_id IN
+        <foreach collection="p.salesUserIds" item="i" open="(" separator="," close=")">#{i}</foreach>
+      </if>
+      <if test="p.deptIds != null and p.deptIds.size() > 0">
+        AND dept_id IN
+        <foreach collection="p.deptIds" item="i" open="(" separator="," close=")">#{i}</foreach>
+      </if>
+      <if test="(p.salesUserIds == null or p.salesUserIds.size() == 0)
+                and (p.deptIds == null or p.deptIds.size() == 0)">
+        AND 1 = 0
+      </if>
+    </if>
+  </sql>
+
+  <sql id="dwsFilter">
+    <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+    <if test="q.productId != null">AND product_id = #{q.productId}</if>
+  </sql>
+
+  <!-- DWD 明细过滤：支付时间右开区间 + 业务筛选 -->
+  <sql id="dwdFilter">
+    AND pay_time &gt;= #{q.startTime} AND pay_time &lt; #{q.endTime}
+    <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+    <if test="q.productId != null">AND product_id = #{q.productId}</if>
+    <if test="q.orderStatus != null">AND order_status = #{q.orderStatus}</if>
+    <if test="q.payStatus != null">AND pay_status = #{q.payStatus}</if>
+    <if test="q.payMethod != null">AND pay_method = #{q.payMethod}</if>
+    <if test="q.province != null and q.province != ''">AND province = #{q.province}</if>
+    <if test="q.city != null and q.city != ''">AND city = #{q.city}</if>
+    <if test="q.minAmount != null">AND pay_amount &gt;= #{q.minAmount}</if>
+    <if test="q.maxAmount != null">AND pay_amount &lt;= #{q.maxAmount}</if>
+  </sql>
+
+  <sql id="detailColumns">
+    id, order_no, customer_name,
+    <choose>
+      <when test="showPhone">phone,</when>
+      <otherwise>phone_mask AS phone,</otherwise>
+    </choose>
+    channel_name, product_name, sales_user_name, dept_name,
+    order_amount, discount_amount, pay_amount, refund_amount, actual_amount,
+    order_status, pay_status, pay_method, order_time, pay_time, refund_time
+  </sql>
+
+  <select id="selectSummary" resultType="java.util.HashMap">
+    SELECT
+      IFNULL(SUM(sales_amount), 0)     AS salesAmount,
+      IFNULL(SUM(pay_amount), 0)       AS payAmount,
+      IFNULL(SUM(refund_amount), 0)    AS refundAmount,
+      IFNULL(SUM(actual_amount), 0)    AS actualAmount,
+      IFNULL(SUM(order_count), 0)      AS orderCount,
+      IFNULL(SUM(paid_order_count), 0) AS paidOrderCount
+    FROM dws_sales_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <include refid="dwsFilter"/>
+    <include refid="dataPermission"/>
+  </select>
+
+  <select id="selectTrend" resultType="com.yunlan.analysis.vo.TrendPointVO">
+    SELECT
+    <choose>
+      <when test="q.timeGranularity == 'MONTH'">DATE_FORMAT(stat_date, '%Y-%m')</when>
+      <when test="q.timeGranularity == 'YEAR'">DATE_FORMAT(stat_date, '%Y')</when>
+      <when test="q.timeGranularity == 'QUARTER'">CONCAT(YEAR(stat_date), '-Q', QUARTER(stat_date))</when>
+      <when test="q.timeGranularity == 'WEEK'">DATE_FORMAT(stat_date, '%x-W%v')</when>
+      <otherwise>DATE_FORMAT(stat_date, '%Y-%m-%d')</otherwise>
+    </choose> AS `date`,
+    IFNULL(SUM(sales_amount), 0) AS `value`
+    FROM dws_sales_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <include refid="dwsFilter"/>
+    <include refid="dataPermission"/>
+    GROUP BY `date`
+    ORDER BY `date`
+  </select>
+
+  <select id="selectUserRanking" resultType="com.yunlan.analysis.vo.RankItemVO">
+    SELECT sales_user_name AS name,
+           IFNULL(SUM(sales_amount), 0) AS `value`,
+           IFNULL(SUM(paid_order_count), 0) AS `count`
+    FROM dws_sales_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+      AND sales_user_id &gt; 0
+    <include refid="dwsFilter"/>
+    <include refid="dataPermission"/>
+    GROUP BY sales_user_id, sales_user_name
+    ORDER BY `value` DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectDeptRanking" resultType="com.yunlan.analysis.vo.RankItemVO">
+    SELECT dept_name AS name,
+           IFNULL(SUM(sales_amount), 0) AS `value`,
+           IFNULL(SUM(paid_order_count), 0) AS `count`
+    FROM dws_sales_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+      AND dept_id &gt; 0
+    <include refid="dwsFilter"/>
+    <include refid="dataPermission"/>
+    GROUP BY dept_id, dept_name
+    ORDER BY `value` DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectPayMethodSummary" resultType="java.util.HashMap">
+    SELECT
+      IFNULL(SUM(wechat_pay_amount), 0)      AS wechat,
+      IFNULL(SUM(alipay_pay_amount), 0)      AS alipay,
+      IFNULL(SUM(bank_pay_amount), 0)        AS bank,
+      IFNULL(SUM(public_transfer_amount), 0) AS publicTransfer,
+      IFNULL(SUM(cash_pay_amount), 0)        AS cash
+    FROM dws_order_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <include refid="dwsFilter"/>
+    <include refid="dataPermission"/>
+  </select>
+
+  <select id="countDetail" resultType="long">
+    SELECT COUNT(*)
+    FROM dwd_order_detail
+    WHERE deleted = 0
+    <include refid="dwdFilter"/>
+    <include refid="dataPermission"/>
+  </select>
+
+  <select id="selectDetailPage" resultType="com.yunlan.analysis.vo.SalesDetailVO">
+    SELECT <include refid="detailColumns"/>
+    FROM dwd_order_detail
+    WHERE deleted = 0
+    <include refid="dwdFilter"/>
+    <include refid="dataPermission"/>
+    ORDER BY pay_time DESC, id DESC
+    LIMIT #{q.pageSize} OFFSET ${q.offset()}
+  </select>
+
+  <select id="selectDetailCursor" resultType="com.yunlan.analysis.vo.SalesDetailVO">
+    SELECT <include refid="detailColumns"/>
+    FROM dwd_order_detail
+    WHERE deleted = 0 AND id &gt; #{lastId}
+    <include refid="dwdFilter"/>
+    <include refid="dataPermission"/>
+    ORDER BY id
+    LIMIT #{batchSize}
+  </select>
+
+</mapper>

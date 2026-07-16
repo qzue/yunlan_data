@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunlan.data.mapper.QualityMapper">
+
+  <!-- 订单类检查：手机号 / 金额 / 时间 / 维度缺失 -->
+  <insert id="scanOrderIssues">
+    INSERT IGNORE INTO data_quality_issue
+    (issue_no, issue_type, issue_level, source_table, source_id, field_name, issue_desc, check_date)
+    SELECT CONCAT('DQ-ORD-', id, '-', t.issue_type), t.issue_type, t.issue_level,
+           'dwd_order_detail', id, t.field_name, t.issue_desc, CURDATE()
+    FROM (
+      SELECT id, 'PHONE_EMPTY' AS issue_type, 3 AS issue_level, 'phone' AS field_name,
+             '手机号为空' AS issue_desc
+      FROM dwd_order_detail WHERE deleted = 0 AND (phone IS NULL OR phone = '')
+      UNION ALL
+      SELECT id, 'PHONE_FORMAT', 2, 'phone', '手机号格式错误'
+      FROM dwd_order_detail
+      WHERE deleted = 0 AND phone IS NOT NULL AND phone != '' AND phone NOT REGEXP '^1[3-9][0-9]{9}$'
+      UNION ALL
+      SELECT id, 'AMOUNT_NEGATIVE', 3, 'pay_amount', '支付金额小于 0'
+      FROM dwd_order_detail WHERE deleted = 0 AND (pay_amount &lt; 0 OR actual_amount &lt; 0)
+      UNION ALL
+      SELECT id, 'REFUND_EXCEED', 3, 'refund_amount', '退款金额大于支付金额'
+      FROM dwd_order_detail WHERE deleted = 0 AND refund_amount &gt; pay_amount
+      UNION ALL
+      SELECT id, 'TIME_INVALID', 2, 'pay_time', '支付时间早于下单时间'
+      FROM dwd_order_detail
+      WHERE deleted = 0 AND pay_time IS NOT NULL AND order_time IS NOT NULL AND pay_time &lt; order_time
+      UNION ALL
+      SELECT id, 'CHANNEL_MISSING', 1, 'channel_id', '渠道缺失'
+      FROM dwd_order_detail WHERE deleted = 0 AND channel_id = 0
+      UNION ALL
+      SELECT id, 'USER_MISSING', 1, 'sales_user_id', '销售人员缺失'
+      FROM dwd_order_detail WHERE deleted = 0 AND sales_user_id = 0
+    ) t
+  </insert>
+
+  <!-- 线索类检查 -->
+  <insert id="scanLeadIssues">
+    INSERT IGNORE INTO data_quality_issue
+    (issue_no, issue_type, issue_level, source_table, source_id, field_name, issue_desc, check_date)
+    SELECT CONCAT('DQ-LEAD-', id, '-', t.issue_type), t.issue_type, t.issue_level,
+           'dwd_lead_detail', id, t.field_name, t.issue_desc, CURDATE()
+    FROM (
+      SELECT id, 'PHONE_EMPTY' AS issue_type, 3 AS issue_level, 'phone' AS field_name,
+             '手机号为空' AS issue_desc
+      FROM dwd_lead_detail WHERE deleted = 0 AND (phone IS NULL OR phone = '')
+      UNION ALL
+      SELECT id, 'PHONE_FORMAT', 2, 'phone', '手机号格式错误'
+      FROM dwd_lead_detail
+      WHERE deleted = 0 AND phone IS NOT NULL AND phone != '' AND phone NOT REGEXP '^1[3-9][0-9]{9}$'
+      UNION ALL
+      SELECT id, 'CHANNEL_MISSING', 1, 'channel_id', '渠道缺失'
+      FROM dwd_lead_detail WHERE deleted = 0 AND channel_id = 0
+    ) t
+  </insert>
+
+  <!-- 重复线索手机号（同号多条，标记除最早一条外的记录） -->
+  <insert id="scanDuplicateLeadPhones">
+    INSERT IGNORE INTO data_quality_issue
+    (issue_no, issue_type, issue_level, source_table, source_id, field_name, issue_desc, check_date)
+    SELECT CONCAT('DQ-LEAD-', l.id, '-DUPLICATE_PHONE'), 'DUPLICATE_PHONE', 2,
+           'dwd_lead_detail', l.id, 'phone', '重复线索手机号', CURDATE()
+    FROM dwd_lead_detail l
+    JOIN (
+      SELECT phone, MIN(id) AS keep_id FROM dwd_lead_detail
+      WHERE deleted = 0 AND phone IS NOT NULL AND phone != ''
+      GROUP BY phone HAVING COUNT(*) &gt; 1
+    ) d ON l.phone = d.phone AND l.id != d.keep_id
+    WHERE l.deleted = 0
+  </insert>
+
+  <select id="selectSummary" resultType="java.util.LinkedHashMap">
+    SELECT issue_type AS issueType, issue_level AS issueLevel,
+           COUNT(*) AS total, SUM(fix_status = 0) AS pending
+    FROM data_quality_issue
+    WHERE deleted = 0
+    GROUP BY issue_type, issue_level
+    ORDER BY issue_level DESC, total DESC
+  </select>
+
+  <select id="selectIssues" resultType="java.util.LinkedHashMap">
+    SELECT id, issue_no AS issueNo, issue_type AS issueType, issue_level AS issueLevel,
+           source_table AS sourceTable, source_id AS sourceId, field_name AS fieldName,
+           issue_desc AS issueDesc, check_date AS checkDate, fix_status AS fixStatus,
+           fix_time AS fixTime
+    FROM data_quality_issue
+    WHERE deleted = 0
+    <if test="issueType != null and issueType != ''">AND issue_type = #{issueType}</if>
+    <if test="fixStatus != null">AND fix_status = #{fixStatus}</if>
+    ORDER BY issue_level DESC, id DESC
+    LIMIT #{limit}
+  </select>
+
+  <update id="updateFixStatus">
+    UPDATE data_quality_issue
+    SET fix_status = #{fixStatus}, fix_time = NOW(), fix_user_id = #{userId}
+    WHERE id = #{id} AND deleted = 0
+  </update>
+
+</mapper>

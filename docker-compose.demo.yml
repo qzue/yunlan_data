@@ -1,0 +1,13 @@
+# 仅用于本地演示。生产环境不要叠加此文件。
+services:
+  mysql:
+    volumes:
+      - ./sql/10_demo_data.sql:/docker-entrypoint-initdb.d/10_demo_data.sql:ro
+  frontend:
+    build:
+      args:
+        VITE_DEMO_MODE: "true"
+  backend:
+    environment:
+      # 本地演示使用 HTTP；生产必须保持 true 并由 HTTPS 入口访问。
+      AUTH_COOKIE_SECURE: "false"

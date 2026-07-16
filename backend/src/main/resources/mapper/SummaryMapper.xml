@@ -1,0 +1,336 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunlan.data.mapper.SummaryMapper">
+
+  <!-- table 由 Java 端 SummaryJobService 白名单常量传入 -->
+  <delete id="deleteRange">
+    DELETE FROM ${table} WHERE stat_date BETWEEN #{start} AND #{end}
+  </delete>
+
+  <sql id="orderDateRange">
+    AND COALESCE(pay_time, order_time) &gt;= #{start}
+    AND COALESCE(pay_time, order_time) &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+  </sql>
+
+  <insert id="rebuildSalesDaily">
+    INSERT INTO dws_sales_daily
+    (stat_date, dept_id, dept_name, sales_user_id, sales_user_name, channel_id, channel_name,
+     product_id, product_name, order_count, paid_order_count, sales_amount, pay_amount,
+     refund_amount, actual_amount, avg_order_amount, refund_rate)
+    SELECT DATE(COALESCE(pay_time, order_time)),
+           dept_id, MAX(dept_name), sales_user_id, MAX(sales_user_name),
+           channel_id, MAX(channel_name), product_id, MAX(product_name),
+           COUNT(*), SUM(order_status IN (2, 5)),
+           SUM(IF(order_status IN (2, 5), pay_amount, 0)),
+           SUM(pay_amount), SUM(refund_amount), SUM(actual_amount),
+           IFNULL(SUM(actual_amount) / NULLIF(SUM(order_status IN (2, 5)), 0), 0),
+           IFNULL(SUM(refund_amount) / NULLIF(SUM(pay_amount), 0), 0)
+    FROM dwd_order_detail
+    WHERE deleted = 0 <include refid="orderDateRange"/>
+    GROUP BY DATE(COALESCE(pay_time, order_time)), dept_id, sales_user_id, channel_id, product_id
+  </insert>
+
+  <insert id="rebuildOrderDaily">
+    INSERT INTO dws_order_daily
+    (stat_date, dept_id, sales_user_id, channel_id, product_id, order_count, paid_count,
+     unpaid_count, cancel_count, refund_count, partial_refund_count, order_amount, pay_amount,
+     refund_amount, actual_amount, wechat_pay_amount, alipay_pay_amount, bank_pay_amount,
+     public_transfer_amount, cash_pay_amount)
+    SELECT DATE(COALESCE(pay_time, order_time)),
+           dept_id, sales_user_id, channel_id, product_id,
+           COUNT(*), SUM(order_status = 2), SUM(order_status = 1), SUM(order_status = 3),
+           SUM(order_status = 4), SUM(order_status = 5),
+           SUM(order_amount), SUM(pay_amount), SUM(refund_amount), SUM(actual_amount),
+           SUM(IF(pay_method = 1, pay_amount, 0)), SUM(IF(pay_method = 2, pay_amount, 0)),
+           SUM(IF(pay_method = 3, pay_amount, 0)), SUM(IF(pay_method = 4, pay_amount, 0)),
+           SUM(IF(pay_method = 5, pay_amount, 0))
+    FROM dwd_order_detail
+    WHERE deleted = 0 <include refid="orderDateRange"/>
+    GROUP BY DATE(COALESCE(pay_time, order_time)), dept_id, sales_user_id, channel_id, product_id
+  </insert>
+
+  <insert id="rebuildLeadDaily">
+    INSERT INTO dws_lead_daily
+    (stat_date, dept_id, sales_user_id, channel_id, product_id, lead_count, valid_lead_count,
+     invalid_lead_count, duplicate_lead_count, converted_lead_count, high_intention_count,
+     middle_intention_count, low_intention_count, no_intention_count, avg_first_contact_minutes)
+    SELECT DATE(source_created_time), dept_id, sales_user_id, channel_id, product_id,
+           COUNT(*), SUM(is_valid), SUM(lead_status = 3), SUM(is_duplicate), SUM(is_converted),
+           SUM(intention_level = 'HIGH'), SUM(intention_level = 'MIDDLE'),
+           SUM(intention_level = 'LOW'), SUM(intention_level = 'NONE'),
+           IFNULL(AVG(first_contact_minutes), 0)
+    FROM dwd_lead_detail
+    WHERE deleted = 0
+      AND source_created_time &gt;= #{start} AND source_created_time &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(source_created_time), dept_id, sales_user_id, channel_id, product_id
+  </insert>
+
+  <insert id="rebuildCustomerDaily">
+    INSERT INTO dws_customer_daily
+    (stat_date, dept_id, sales_user_id, channel_id, product_id, customer_count,
+     new_customer_count, deal_customer_count, lost_customer_count, invalid_customer_count)
+    SELECT DATE(source_created_time), dept_id, sales_user_id, channel_id, product_id,
+           COUNT(*), COUNT(*), SUM(is_deal), SUM(is_lost), SUM(customer_status = 5)
+    FROM dwd_customer_detail
+    WHERE deleted = 0
+      AND source_created_time &gt;= #{start} AND source_created_time &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(source_created_time), dept_id, sales_user_id, channel_id, product_id
+  </insert>
+
+  <!-- ===== 渠道日汇总：四源合并 ===== -->
+
+  <insert id="rebuildChannelFromOrders">
+    INSERT INTO dws_channel_daily
+    (stat_date, channel_id, channel_name, channel_type, dept_id, sales_user_id, product_id,
+     order_count, paid_order_count, sales_amount, actual_amount, refund_amount)
+    SELECT DATE(COALESCE(o.pay_time, o.order_time)), o.channel_id, MAX(o.channel_name),
+           IFNULL(MAX(c.channel_type), 0), o.dept_id, o.sales_user_id, o.product_id,
+           COUNT(*), SUM(o.order_status IN (2, 5)),
+           SUM(IF(o.order_status IN (2, 5), o.pay_amount, 0)),
+           SUM(o.actual_amount), SUM(o.refund_amount)
+    FROM dwd_order_detail o LEFT JOIN dim_channel c ON o.channel_id = c.id
+    WHERE o.deleted = 0
+      AND COALESCE(o.pay_time, o.order_time) &gt;= #{start}
+      AND COALESCE(o.pay_time, o.order_time) &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(COALESCE(o.pay_time, o.order_time)), o.channel_id, o.dept_id, o.sales_user_id, o.product_id
+  </insert>
+
+  <insert id="rebuildChannelFromLeads">
+    INSERT INTO dws_channel_daily
+    (stat_date, channel_id, channel_name, channel_type, dept_id, sales_user_id, product_id,
+     lead_count, valid_lead_count)
+    SELECT DATE(l.source_created_time), l.channel_id, MAX(l.channel_name),
+           IFNULL(MAX(c.channel_type), 0), l.dept_id, l.sales_user_id, l.product_id,
+           COUNT(*), SUM(l.is_valid)
+    FROM dwd_lead_detail l LEFT JOIN dim_channel c ON l.channel_id = c.id
+    WHERE l.deleted = 0
+      AND l.source_created_time &gt;= #{start} AND l.source_created_time &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(l.source_created_time), l.channel_id, l.dept_id, l.sales_user_id, l.product_id
+    ON DUPLICATE KEY UPDATE lead_count = VALUES(lead_count), valid_lead_count = VALUES(valid_lead_count)
+  </insert>
+
+  <insert id="rebuildChannelFromCustomers">
+    INSERT INTO dws_channel_daily
+    (stat_date, channel_id, channel_name, channel_type, dept_id, sales_user_id, product_id,
+     customer_count, deal_customer_count)
+    SELECT DATE(cu.source_created_time), cu.channel_id, MAX(cu.channel_name),
+           IFNULL(MAX(c.channel_type), 0), cu.dept_id, cu.sales_user_id, cu.product_id,
+           COUNT(*), SUM(cu.is_deal)
+    FROM dwd_customer_detail cu LEFT JOIN dim_channel c ON cu.channel_id = c.id
+    WHERE cu.deleted = 0
+      AND cu.source_created_time &gt;= #{start} AND cu.source_created_time &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(cu.source_created_time), cu.channel_id, cu.dept_id, cu.sales_user_id, cu.product_id
+    ON DUPLICATE KEY UPDATE customer_count = VALUES(customer_count),
+                            deal_customer_count = VALUES(deal_customer_count)
+  </insert>
+
+  <insert id="rebuildChannelFromCost">
+    INSERT INTO dws_channel_daily
+    (stat_date, channel_id, channel_name, channel_type, dept_id, sales_user_id, product_id,
+     impression_count, click_count, form_count, cost_amount)
+    SELECT cc.cost_date, cc.channel_id, MAX(cc.channel_name), IFNULL(MAX(c.channel_type), 0),
+           0, 0, 0, SUM(cc.impression_count), SUM(cc.click_count), SUM(cc.form_count), SUM(cc.cost_amount)
+    FROM dwd_channel_cost_detail cc LEFT JOIN dim_channel c ON cc.channel_id = c.id
+    WHERE cc.deleted = 0 AND cc.cost_date BETWEEN #{start} AND #{end}
+    GROUP BY cc.cost_date, cc.channel_id
+    ON DUPLICATE KEY UPDATE impression_count = VALUES(impression_count),
+                            click_count = VALUES(click_count),
+                            form_count = VALUES(form_count), cost_amount = VALUES(cost_amount)
+  </insert>
+
+  <!-- ===== 课程产品日汇总：三源合并 ===== -->
+
+  <insert id="rebuildProductFromOrders">
+    INSERT INTO dws_product_daily
+    (stat_date, product_id, product_name, product_category, dept_id, sales_user_id, channel_id,
+     order_count, paid_order_count, sales_amount, actual_amount, refund_amount)
+    SELECT DATE(COALESCE(o.pay_time, o.order_time)), o.product_id, MAX(o.product_name),
+           MAX(p.product_category), o.dept_id, o.sales_user_id, o.channel_id,
+           COUNT(*), SUM(o.order_status IN (2, 5)),
+           SUM(IF(o.order_status IN (2, 5), o.pay_amount, 0)),
+           SUM(o.actual_amount), SUM(o.refund_amount)
+    FROM dwd_order_detail o LEFT JOIN dim_product p ON o.product_id = p.id
+    WHERE o.deleted = 0
+      AND COALESCE(o.pay_time, o.order_time) &gt;= #{start}
+      AND COALESCE(o.pay_time, o.order_time) &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(COALESCE(o.pay_time, o.order_time)), o.product_id, o.dept_id, o.sales_user_id, o.channel_id
+  </insert>
+
+  <insert id="rebuildProductFromLeads">
+    INSERT INTO dws_product_daily
+    (stat_date, product_id, product_name, product_category, dept_id, sales_user_id, channel_id, lead_count)
+    SELECT DATE(l.source_created_time), l.product_id, MAX(l.product_name), MAX(p.product_category),
+           l.dept_id, l.sales_user_id, l.channel_id, COUNT(*)
+    FROM dwd_lead_detail l LEFT JOIN dim_product p ON l.product_id = p.id
+    WHERE l.deleted = 0
+      AND l.source_created_time &gt;= #{start} AND l.source_created_time &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(l.source_created_time), l.product_id, l.dept_id, l.sales_user_id, l.channel_id
+    ON DUPLICATE KEY UPDATE lead_count = VALUES(lead_count)
+  </insert>
+
+  <insert id="rebuildProductFromCustomers">
+    INSERT INTO dws_product_daily
+    (stat_date, product_id, product_name, product_category, dept_id, sales_user_id, channel_id,
+     customer_count, deal_customer_count)
+    SELECT DATE(cu.source_created_time), cu.product_id, MAX(cu.product_name), MAX(p.product_category),
+           cu.dept_id, cu.sales_user_id, cu.channel_id, COUNT(*), SUM(cu.is_deal)
+    FROM dwd_customer_detail cu LEFT JOIN dim_product p ON cu.product_id = p.id
+    WHERE cu.deleted = 0
+      AND cu.source_created_time &gt;= #{start} AND cu.source_created_time &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(cu.source_created_time), cu.product_id, cu.dept_id, cu.sales_user_id, cu.channel_id
+    ON DUPLICATE KEY UPDATE customer_count = VALUES(customer_count),
+                            deal_customer_count = VALUES(deal_customer_count)
+  </insert>
+
+  <!-- ===== 团队日汇总：三源合并 ===== -->
+
+  <insert id="rebuildTeamFromOrders">
+    INSERT INTO dws_team_daily
+    (stat_date, dept_id, dept_name, sales_user_id, sales_user_name,
+     order_count, paid_order_count, sales_amount, actual_amount, refund_amount, avg_order_amount)
+    SELECT DATE(COALESCE(pay_time, order_time)), dept_id, MAX(dept_name), sales_user_id, MAX(sales_user_name),
+           COUNT(*), SUM(order_status IN (2, 5)), SUM(IF(order_status IN (2, 5), pay_amount, 0)),
+           SUM(actual_amount), SUM(refund_amount),
+           IFNULL(SUM(actual_amount) / NULLIF(SUM(order_status IN (2, 5)), 0), 0)
+    FROM dwd_order_detail
+    WHERE deleted = 0 <include refid="orderDateRange"/>
+    GROUP BY DATE(COALESCE(pay_time, order_time)), dept_id, sales_user_id
+  </insert>
+
+  <insert id="rebuildTeamFromLeads">
+    INSERT INTO dws_team_daily
+    (stat_date, dept_id, dept_name, sales_user_id, sales_user_name, lead_count, valid_lead_count)
+    SELECT DATE(source_created_time), dept_id, MAX(dept_name), sales_user_id, MAX(sales_user_name),
+           COUNT(*), SUM(is_valid)
+    FROM dwd_lead_detail
+    WHERE deleted = 0
+      AND source_created_time &gt;= #{start} AND source_created_time &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(source_created_time), dept_id, sales_user_id
+    ON DUPLICATE KEY UPDATE lead_count = VALUES(lead_count), valid_lead_count = VALUES(valid_lead_count)
+  </insert>
+
+  <insert id="rebuildTeamFromCustomers">
+    INSERT INTO dws_team_daily
+    (stat_date, dept_id, dept_name, sales_user_id, sales_user_name, customer_count, deal_customer_count)
+    SELECT DATE(source_created_time), dept_id, MAX(dept_name), sales_user_id, MAX(sales_user_name),
+           COUNT(*), SUM(is_deal)
+    FROM dwd_customer_detail
+    WHERE deleted = 0
+      AND source_created_time &gt;= #{start} AND source_created_time &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(source_created_time), dept_id, sales_user_id
+    ON DUPLICATE KEY UPDATE customer_count = VALUES(customer_count),
+                            deal_customer_count = VALUES(deal_customer_count)
+  </insert>
+
+  <!-- ===== 地域日汇总：三源合并 ===== -->
+
+  <insert id="rebuildRegionFromOrders">
+    INSERT INTO dws_region_daily
+    (stat_date, province, city, channel_id, product_id, dept_id, sales_user_id,
+     lead_count, customer_count, deal_customer_count, order_count, sales_amount, actual_amount)
+    SELECT DATE(COALESCE(pay_time, order_time)), province, city, channel_id, product_id, dept_id, sales_user_id,
+           0, 0, 0, COUNT(*), SUM(IF(order_status IN (2, 5), pay_amount, 0)), SUM(actual_amount)
+    FROM dwd_order_detail
+    WHERE deleted = 0 AND province IS NOT NULL <include refid="orderDateRange"/>
+    GROUP BY DATE(COALESCE(pay_time, order_time)), province, city, channel_id, product_id, dept_id, sales_user_id
+    ON DUPLICATE KEY UPDATE order_count = VALUES(order_count),
+                            sales_amount = VALUES(sales_amount), actual_amount = VALUES(actual_amount)
+  </insert>
+
+  <insert id="rebuildRegionFromLeads">
+    INSERT INTO dws_region_daily
+    (stat_date, province, city, channel_id, product_id, dept_id, sales_user_id,
+     lead_count, customer_count, deal_customer_count, order_count, sales_amount, actual_amount)
+    SELECT DATE(source_created_time), province, city, channel_id, product_id, dept_id, sales_user_id,
+           COUNT(*), 0, 0, 0, 0, 0
+    FROM dwd_lead_detail
+    WHERE deleted = 0 AND province IS NOT NULL
+      AND source_created_time &gt;= #{start} AND source_created_time &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(source_created_time), province, city, channel_id, product_id, dept_id, sales_user_id
+    ON DUPLICATE KEY UPDATE lead_count = VALUES(lead_count)
+  </insert>
+
+  <insert id="rebuildRegionFromCustomers">
+    INSERT INTO dws_region_daily
+    (stat_date, province, city, channel_id, product_id, dept_id, sales_user_id,
+     lead_count, customer_count, deal_customer_count, order_count, sales_amount, actual_amount)
+    SELECT DATE(source_created_time), province, city, channel_id, product_id, dept_id, sales_user_id,
+           0, COUNT(*), SUM(is_deal), 0, 0, 0
+    FROM dwd_customer_detail
+    WHERE deleted = 0 AND province IS NOT NULL
+      AND source_created_time &gt;= #{start} AND source_created_time &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(source_created_time), province, city, channel_id, product_id, dept_id, sales_user_id
+    ON DUPLICATE KEY UPDATE customer_count = VALUES(customer_count),
+                            deal_customer_count = VALUES(deal_customer_count)
+  </insert>
+
+  <!-- ===== 退款日汇总 ===== -->
+
+  <insert id="rebuildRefundDaily">
+    INSERT INTO dws_refund_daily
+    (stat_date, dept_id, sales_user_id, channel_id, product_id, refund_reason_type,
+     refund_order_count, full_refund_count, partial_refund_count, refund_amount, avg_refund_amount)
+    SELECT DATE(refund_time), dept_id, sales_user_id, channel_id, product_id, refund_reason_type,
+           COUNT(*), SUM(refund_type = 2), SUM(refund_type = 1), SUM(refund_amount),
+           IFNULL(AVG(refund_amount), 0)
+    FROM dwd_refund_detail
+    WHERE deleted = 0 AND refund_time IS NOT NULL
+      AND refund_time &gt;= #{start} AND refund_time &lt; DATE_ADD(#{end}, INTERVAL 1 DAY)
+    GROUP BY DATE(refund_time), dept_id, sales_user_id, channel_id, product_id, refund_reason_type
+  </insert>
+
+  <!-- ===== 漏斗日汇总：由已重算的 DWS + 成本明细合并 ===== -->
+
+  <insert id="rebuildFunnelFromLeadDaily">
+    INSERT INTO dws_funnel_daily
+    (stat_date, dept_id, sales_user_id, channel_id, product_id,
+     lead_count, valid_lead_count, customer_count, deal_customer_count, order_count, paid_order_count)
+    SELECT stat_date, dept_id, sales_user_id, channel_id, 0,
+           SUM(lead_count), SUM(valid_lead_count), 0, 0, 0, 0
+    FROM dws_lead_daily
+    WHERE deleted = 0 AND stat_date BETWEEN #{start} AND #{end}
+    GROUP BY stat_date, dept_id, sales_user_id, channel_id
+    ON DUPLICATE KEY UPDATE lead_count = VALUES(lead_count), valid_lead_count = VALUES(valid_lead_count)
+  </insert>
+
+  <insert id="rebuildFunnelFromCustomerDaily">
+    INSERT INTO dws_funnel_daily
+    (stat_date, dept_id, sales_user_id, channel_id, product_id,
+     lead_count, valid_lead_count, customer_count, deal_customer_count, order_count, paid_order_count)
+    SELECT stat_date, dept_id, sales_user_id, channel_id, 0,
+           0, 0, SUM(new_customer_count), SUM(deal_customer_count), 0, 0
+    FROM dws_customer_daily
+    WHERE deleted = 0 AND stat_date BETWEEN #{start} AND #{end}
+    GROUP BY stat_date, dept_id, sales_user_id, channel_id
+    ON DUPLICATE KEY UPDATE customer_count = VALUES(customer_count),
+                            deal_customer_count = VALUES(deal_customer_count)
+  </insert>
+
+  <insert id="rebuildFunnelFromSalesDaily">
+    INSERT INTO dws_funnel_daily
+    (stat_date, dept_id, sales_user_id, channel_id, product_id,
+     lead_count, valid_lead_count, customer_count, deal_customer_count, order_count, paid_order_count)
+    SELECT stat_date, dept_id, sales_user_id, channel_id, 0,
+           0, 0, 0, 0, SUM(order_count), SUM(paid_order_count)
+    FROM dws_sales_daily
+    WHERE deleted = 0 AND stat_date BETWEEN #{start} AND #{end}
+    GROUP BY stat_date, dept_id, sales_user_id, channel_id
+    ON DUPLICATE KEY UPDATE order_count = VALUES(order_count),
+                            paid_order_count = VALUES(paid_order_count)
+  </insert>
+
+  <insert id="rebuildFunnelFromCost">
+    INSERT INTO dws_funnel_daily
+    (stat_date, dept_id, sales_user_id, channel_id, product_id,
+     impression_count, click_count, form_count,
+     lead_count, valid_lead_count, customer_count, deal_customer_count, order_count, paid_order_count)
+    SELECT cost_date, 0, 0, channel_id, 0,
+           SUM(impression_count), SUM(click_count), SUM(form_count), 0, 0, 0, 0, 0, 0
+    FROM dwd_channel_cost_detail
+    WHERE deleted = 0 AND cost_date BETWEEN #{start} AND #{end}
+    GROUP BY cost_date, channel_id
+    ON DUPLICATE KEY UPDATE impression_count = VALUES(impression_count),
+                            click_count = VALUES(click_count), form_count = VALUES(form_count)
+  </insert>
+
+</mapper>

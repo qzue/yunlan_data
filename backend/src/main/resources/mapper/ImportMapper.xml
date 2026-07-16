@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunlan.data.mapper.ImportMapper">
+
+  <select id="selectExistingOrderNos" resultType="string">
+    SELECT order_no FROM dwd_order_detail
+    WHERE deleted = 0 AND order_no IN
+    <foreach collection="orderNos" item="i" open="(" separator="," close=")">#{i}</foreach>
+  </select>
+
+  <select id="selectExistingLeadPhones" resultType="string">
+    SELECT DISTINCT phone FROM dwd_lead_detail
+    WHERE deleted = 0 AND phone IN
+    <foreach collection="phones" item="i" open="(" separator="," close=")">#{i}</foreach>
+  </select>
+
+  <insert id="batchInsertOdsLead">
+    INSERT INTO ods_lead_raw
+    (import_task_id, row_num, source_type, lead_name, phone, channel_name, product_name,
+     province, city, intention_level, is_valid, first_contact_minutes, source_created_time,
+     raw_json, process_status, created_by)
+    VALUES
+    <foreach collection="rows" item="r" separator=",">
+      (#{r.taskId}, #{r.rowNum}, 1, #{r.leadName}, #{r.phone}, #{r.channelName}, #{r.productName},
+       #{r.province}, #{r.city}, #{r.intentionLevel}, #{r.isValid}, #{r.firstContactMinutes},
+       #{r.sourceCreatedTime}, #{r.rawJson}, 1, #{r.operatorId})
+    </foreach>
+  </insert>
+
+  <insert id="batchInsertDwdLead">
+    INSERT INTO dwd_lead_detail
+    (lead_no, lead_name, phone, phone_mask, channel_id, channel_name, product_id, product_name,
+     sales_user_id, sales_user_name, dept_id, dept_name, province, city,
+     lead_status, intention_level, is_valid, is_duplicate, is_converted,
+     first_contact_minutes, source_created_time, created_by)
+    VALUES
+    <foreach collection="rows" item="r" separator=",">
+      (#{r.leadNo}, #{r.leadName}, #{r.phone}, #{r.phoneMask}, #{r.channelId}, #{r.channelName},
+       #{r.productId}, #{r.productName}, #{r.salesUserId}, #{r.salesUserName}, #{r.deptId}, #{r.deptName},
+       #{r.province}, #{r.city}, #{r.leadStatus}, #{r.intentionLevel}, #{r.isValidFlag}, 0, 0,
+       #{r.firstContactMinutesInt}, #{r.sourceTime}, #{r.operatorId})
+    </foreach>
+  </insert>
+
+  <insert id="batchInsertOdsOrder">
+    INSERT INTO ods_order_raw
+    (import_task_id, row_num, source_type, order_no, customer_name, phone, channel_name, product_name,
+     province, city, order_amount, pay_amount, refund_amount, order_status, pay_method,
+     order_time, pay_time, raw_json, process_status, created_by)
+    VALUES
+    <foreach collection="rows" item="r" separator=",">
+      (#{r.taskId}, #{r.rowNum}, 1, #{r.orderNo}, #{r.customerName}, #{r.phone}, #{r.channelName},
+       #{r.productName}, #{r.province}, #{r.city}, #{r.orderAmount}, #{r.payAmount}, #{r.refundAmount},
+       #{r.orderStatus}, #{r.payMethod}, #{r.orderTime}, #{r.payTime}, #{r.rawJson}, 1, #{r.operatorId})
+    </foreach>
+  </insert>
+
+  <insert id="batchInsertDwdOrder">
+    INSERT INTO dwd_order_detail
+    (order_no, customer_name, phone, phone_mask, channel_id, channel_name, product_id, product_name,
+     sales_user_id, sales_user_name, dept_id, dept_name, province, city,
+     order_amount, discount_amount, pay_amount, refund_amount, actual_amount,
+     order_status, pay_status, pay_method, order_time, pay_time, source_created_time, created_by)
+    VALUES
+    <foreach collection="rows" item="r" separator=",">
+      (#{r.orderNo}, #{r.customerName}, #{r.phone}, #{r.phoneMask}, #{r.channelId}, #{r.channelName},
+       #{r.productId}, #{r.productName}, #{r.salesUserId}, #{r.salesUserName}, #{r.deptId}, #{r.deptName},
+       #{r.province}, #{r.city}, #{r.orderAmountDec}, 0, #{r.payAmountDec}, #{r.refundAmountDec},
+       #{r.actualAmountDec}, #{r.orderStatusInt}, #{r.payStatusInt}, #{r.payMethodInt},
+       #{r.orderTimeDt}, #{r.payTimeDt}, #{r.orderTimeDt}, #{r.operatorId})
+    </foreach>
+  </insert>
+
+  <insert id="batchInsertOdsCost">
+    INSERT INTO ods_channel_cost_raw
+    (import_task_id, row_num, source_type, channel_name, cost_date, cost_amount,
+     impression_count, click_count, form_count, leads_count, raw_json, process_status, created_by)
+    VALUES
+    <foreach collection="rows" item="r" separator=",">
+      (#{r.taskId}, #{r.rowNum}, 1, #{r.channelName}, #{r.costDate}, #{r.costAmount},
+       #{r.impressionCount}, #{r.clickCount}, #{r.formCount}, #{r.leadsCount}, #{r.rawJson}, 1, #{r.operatorId})
+    </foreach>
+  </insert>
+
+  <insert id="upsertDwdCost">
+    INSERT INTO dwd_channel_cost_detail
+    (channel_id, channel_name, cost_date, cost_amount, impression_count, click_count,
+     form_count, leads_count, created_by)
+    VALUES
+    <foreach collection="rows" item="r" separator=",">
+      (#{r.channelId}, #{r.channelName}, #{r.costDateD}, #{r.costAmountDec},
+       #{r.impressionCountL}, #{r.clickCountL}, #{r.formCountI}, #{r.leadsCountI}, #{r.operatorId})
+    </foreach>
+    ON DUPLICATE KEY UPDATE
+      cost_amount = VALUES(cost_amount), impression_count = VALUES(impression_count),
+      click_count = VALUES(click_count), form_count = VALUES(form_count),
+      leads_count = VALUES(leads_count)
+  </insert>
+
+</mapper>

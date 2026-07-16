@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunlan.analysis.mapper.RealtimeMapper">
+
+  <sql id="dataPermission">
+    <if test="p != null and !p.allData">
+      <if test="p.salesUserIds != null and p.salesUserIds.size() > 0">
+        AND sales_user_id IN
+        <foreach collection="p.salesUserIds" item="i" open="(" separator="," close=")">#{i}</foreach>
+      </if>
+      <if test="p.deptIds != null and p.deptIds.size() > 0">
+        AND dept_id IN
+        <foreach collection="p.deptIds" item="i" open="(" separator="," close=")">#{i}</foreach>
+      </if>
+      <if test="(p.salesUserIds == null or p.salesUserIds.size() == 0)
+                and (p.deptIds == null or p.deptIds.size() == 0)">
+        AND 1 = 0
+      </if>
+    </if>
+  </sql>
+
+  <sql id="todayOrders">
+    AND pay_time &gt;= CURDATE() AND pay_time &lt; DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+  </sql>
+
+  <select id="selectTodaySummary" resultType="java.util.LinkedHashMap">
+    SELECT
+      IFNULL(SUM(IF(order_status IN (2, 5), pay_amount, 0)), 0) AS salesAmount,
+      IFNULL(SUM(actual_amount), 0) AS actualAmount,
+      IFNULL(SUM(refund_amount), 0) AS refundAmount,
+      COUNT(*) AS orderCount,
+      IFNULL(SUM(order_status IN (2, 5)), 0) AS paidOrderCount
+    FROM dwd_order_detail
+    WHERE deleted = 0 <include refid="todayOrders"/>
+    <include refid="dataPermission"/>
+  </select>
+
+  <select id="selectTodayLeadCustomer" resultType="java.util.LinkedHashMap">
+    SELECT
+      (SELECT COUNT(*) FROM dwd_lead_detail
+       WHERE deleted = 0 AND source_created_time &gt;= CURDATE()
+         AND source_created_time &lt; DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+       <include refid="dataPermission"/>) AS leadCount,
+      (SELECT COUNT(*) FROM dwd_customer_detail
+       WHERE deleted = 0 AND source_created_time &gt;= CURDATE()
+         AND source_created_time &lt; DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+       <include refid="dataPermission"/>) AS newCustomerCount,
+      (SELECT IFNULL(SUM(is_deal), 0) FROM dwd_customer_detail
+       WHERE deleted = 0 AND source_created_time &gt;= CURDATE()
+         AND source_created_time &lt; DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+       <include refid="dataPermission"/>) AS dealCustomerCount
+  </select>
+
+  <select id="selectTodayCost" resultType="java.util.LinkedHashMap">
+    SELECT IFNULL(SUM(cost_amount), 0) AS costAmount
+    FROM dwd_channel_cost_detail
+    WHERE deleted = 0 AND cost_date = CURDATE()
+  </select>
+
+  <select id="selectHourlySales" resultType="com.yunlan.analysis.vo.TrendPointVO">
+    SELECT CONCAT(LPAD(HOUR(pay_time), 2, '0'), ':00') AS `date`,
+           IFNULL(SUM(IF(order_status IN (2, 5), pay_amount, 0)), 0) AS `value`
+    FROM dwd_order_detail
+    WHERE deleted = 0 <include refid="todayOrders"/>
+    <include refid="dataPermission"/>
+    GROUP BY CONCAT(LPAD(HOUR(pay_time), 2, '0'), ':00')
+    ORDER BY 1
+  </select>
+
+  <select id="selectHourlyOrders" resultType="com.yunlan.analysis.vo.TrendPointVO">
+    SELECT CONCAT(LPAD(HOUR(pay_time), 2, '0'), ':00') AS `date`, COUNT(*) AS `value`
+    FROM dwd_order_detail
+    WHERE deleted = 0 <include refid="todayOrders"/>
+    <include refid="dataPermission"/>
+    GROUP BY CONCAT(LPAD(HOUR(pay_time), 2, '0'), ':00')
+    ORDER BY 1
+  </select>
+
+  <select id="selectHourlyLeads" resultType="com.yunlan.analysis.vo.TrendPointVO">
+    SELECT CONCAT(LPAD(HOUR(source_created_time), 2, '0'), ':00') AS `date`, COUNT(*) AS `value`
+    FROM dwd_lead_detail
+    WHERE deleted = 0 AND source_created_time &gt;= CURDATE()
+      AND source_created_time &lt; DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+    <include refid="dataPermission"/>
+    GROUP BY CONCAT(LPAD(HOUR(source_created_time), 2, '0'), ':00')
+    ORDER BY 1
+  </select>
+
+  <select id="selectTodayUserRanking" resultType="com.yunlan.analysis.vo.RankItemVO">
+    SELECT sales_user_name AS name,
+           IFNULL(SUM(IF(order_status IN (2, 5), pay_amount, 0)), 0) AS `value`,
+           IFNULL(SUM(order_status IN (2, 5)), 0) AS `count`
+    FROM dwd_order_detail
+    WHERE deleted = 0 AND sales_user_id &gt; 0 <include refid="todayOrders"/>
+    <include refid="dataPermission"/>
+    GROUP BY sales_user_id, sales_user_name
+    ORDER BY `value` DESC LIMIT #{limit}
+  </select>
+
+  <select id="selectTodayChannelRanking" resultType="com.yunlan.analysis.vo.RankItemVO">
+    SELECT channel_name AS name,
+           IFNULL(SUM(IF(order_status IN (2, 5), pay_amount, 0)), 0) AS `value`,
+           IFNULL(SUM(order_status IN (2, 5)), 0) AS `count`
+    FROM dwd_order_detail
+    WHERE deleted = 0 AND channel_id &gt; 0 <include refid="todayOrders"/>
+    <include refid="dataPermission"/>
+    GROUP BY channel_id, channel_name
+    ORDER BY `value` DESC LIMIT #{limit}
+  </select>
+
+  <select id="selectTodayProductRanking" resultType="com.yunlan.analysis.vo.RankItemVO">
+    SELECT product_name AS name,
+           IFNULL(SUM(IF(order_status IN (2, 5), pay_amount, 0)), 0) AS `value`,
+           IFNULL(SUM(order_status IN (2, 5)), 0) AS `count`
+    FROM dwd_order_detail
+    WHERE deleted = 0 AND product_id &gt; 0 <include refid="todayOrders"/>
+    <include refid="dataPermission"/>
+    GROUP BY product_id, product_name
+    ORDER BY `value` DESC LIMIT #{limit}
+  </select>
+
+</mapper>

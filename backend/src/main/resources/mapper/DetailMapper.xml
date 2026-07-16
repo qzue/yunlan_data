@@ -1,0 +1,236 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunlan.analysis.mapper.DetailMapper">
+
+  <sql id="dataPermission">
+    <if test="p != null and !p.allData">
+      <if test="p.salesUserIds != null and p.salesUserIds.size() > 0">
+        AND sales_user_id IN
+        <foreach collection="p.salesUserIds" item="i" open="(" separator="," close=")">#{i}</foreach>
+      </if>
+      <if test="p.deptIds != null and p.deptIds.size() > 0">
+        AND dept_id IN
+        <foreach collection="p.deptIds" item="i" open="(" separator="," close=")">#{i}</foreach>
+      </if>
+      <if test="(p.salesUserIds == null or p.salesUserIds.size() == 0)
+                and (p.deptIds == null or p.deptIds.size() == 0)">
+        AND 1 = 0
+      </if>
+    </if>
+  </sql>
+
+  <!-- ========== 线索明细（时间口径 source_created_time） ========== -->
+  <sql id="leadFilter">
+    AND source_created_time &gt;= #{q.startTime} AND source_created_time &lt; #{q.endTime}
+    <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+    <if test="q.productId != null">AND product_id = #{q.productId}</if>
+    <if test="q.leadStatus != null">AND lead_status = #{q.leadStatus}</if>
+    <if test="q.intentionLevel != null and q.intentionLevel != ''">AND intention_level = #{q.intentionLevel}</if>
+    <if test="q.province != null and q.province != ''">AND province = #{q.province}</if>
+    <if test="q.city != null and q.city != ''">AND city = #{q.city}</if>
+  </sql>
+
+  <sql id="leadColumns">
+    id, lead_no, lead_name,
+    <choose>
+      <when test="showPhone">phone,</when>
+      <otherwise>phone_mask AS phone,</otherwise>
+    </choose>
+    channel_name, product_name, sales_user_name, dept_name, province, city,
+    lead_status, intention_level, is_valid, is_converted, first_contact_minutes, source_created_time
+  </sql>
+
+  <select id="countLead" resultType="long">
+    SELECT COUNT(*) FROM dwd_lead_detail WHERE deleted = 0
+    <include refid="leadFilter"/>
+    <include refid="dataPermission"/>
+  </select>
+
+  <select id="selectLeadPage" resultType="com.yunlan.analysis.vo.LeadDetailVO">
+    SELECT <include refid="leadColumns"/>
+    FROM dwd_lead_detail WHERE deleted = 0
+    <include refid="leadFilter"/>
+    <include refid="dataPermission"/>
+    ORDER BY source_created_time DESC, id DESC
+    LIMIT #{q.pageSize} OFFSET ${q.offset()}
+  </select>
+
+  <select id="selectLeadCursor" resultType="com.yunlan.analysis.vo.LeadDetailVO">
+    SELECT <include refid="leadColumns"/>
+    FROM dwd_lead_detail WHERE deleted = 0 AND id &gt; #{lastId}
+    <include refid="leadFilter"/>
+    <include refid="dataPermission"/>
+    ORDER BY id LIMIT #{batchSize}
+  </select>
+
+  <!-- ========== 客户明细（时间口径 source_created_time） ========== -->
+  <sql id="customerFilter">
+    AND source_created_time &gt;= #{q.startTime} AND source_created_time &lt; #{q.endTime}
+    <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+    <if test="q.productId != null">AND product_id = #{q.productId}</if>
+    <if test="q.customerStatus != null">AND customer_status = #{q.customerStatus}</if>
+    <if test="q.intentionLevel != null and q.intentionLevel != ''">AND intention_level = #{q.intentionLevel}</if>
+    <if test="q.province != null and q.province != ''">AND province = #{q.province}</if>
+    <if test="q.city != null and q.city != ''">AND city = #{q.city}</if>
+  </sql>
+
+  <sql id="customerColumns">
+    id, customer_no, customer_name,
+    <choose>
+      <when test="showPhone">phone,</when>
+      <otherwise>phone_mask AS phone,</otherwise>
+    </choose>
+    channel_name, product_name, sales_user_name, dept_name, province, city,
+    customer_status, customer_level, is_deal, order_count,
+    total_paid_amount, total_refund_amount, deal_time, source_created_time
+  </sql>
+
+  <select id="countCustomer" resultType="long">
+    SELECT COUNT(*) FROM dwd_customer_detail WHERE deleted = 0
+    <include refid="customerFilter"/>
+    <include refid="dataPermission"/>
+  </select>
+
+  <select id="selectCustomerPage" resultType="com.yunlan.analysis.vo.CustomerDetailVO">
+    SELECT <include refid="customerColumns"/>
+    FROM dwd_customer_detail WHERE deleted = 0
+    <include refid="customerFilter"/>
+    <include refid="dataPermission"/>
+    ORDER BY source_created_time DESC, id DESC
+    LIMIT #{q.pageSize} OFFSET ${q.offset()}
+  </select>
+
+  <select id="selectCustomerCursor" resultType="com.yunlan.analysis.vo.CustomerDetailVO">
+    SELECT <include refid="customerColumns"/>
+    FROM dwd_customer_detail WHERE deleted = 0 AND id &gt; #{lastId}
+    <include refid="customerFilter"/>
+    <include refid="dataPermission"/>
+    ORDER BY id LIMIT #{batchSize}
+  </select>
+
+  <!-- ========== 退款明细（时间口径 refund_time，不含手机号） ========== -->
+  <sql id="refundFilter">
+    AND refund_time &gt;= #{q.startTime} AND refund_time &lt; #{q.endTime}
+    <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+    <if test="q.productId != null">AND product_id = #{q.productId}</if>
+    <if test="q.minAmount != null">AND refund_amount &gt;= #{q.minAmount}</if>
+    <if test="q.maxAmount != null">AND refund_amount &lt;= #{q.maxAmount}</if>
+  </sql>
+
+  <sql id="refundColumns">
+    id, refund_no, order_no, customer_no, channel_name, product_name, sales_user_name, dept_name,
+    refund_amount, refund_type, refund_reason_type, refund_reason, refund_status, refund_time
+  </sql>
+
+  <select id="countRefund" resultType="long">
+    SELECT COUNT(*) FROM dwd_refund_detail WHERE deleted = 0
+    <include refid="refundFilter"/>
+    <include refid="dataPermission"/>
+  </select>
+
+  <select id="selectRefundPage" resultType="com.yunlan.analysis.vo.RefundDetailVO">
+    SELECT <include refid="refundColumns"/>
+    FROM dwd_refund_detail WHERE deleted = 0
+    <include refid="refundFilter"/>
+    <include refid="dataPermission"/>
+    ORDER BY refund_time DESC, id DESC
+    LIMIT #{q.pageSize} OFFSET ${q.offset()}
+  </select>
+
+  <select id="selectRefundCursor" resultType="com.yunlan.analysis.vo.RefundDetailVO">
+    SELECT <include refid="refundColumns"/>
+    FROM dwd_refund_detail WHERE deleted = 0 AND id &gt; #{lastId}
+    <include refid="refundFilter"/>
+    <include refid="dataPermission"/>
+    ORDER BY id LIMIT #{batchSize}
+  </select>
+
+  <!-- ========== 明细分桶分布 ========== -->
+
+  <select id="selectOrderAmountRange" resultType="com.yunlan.analysis.vo.RankItemVO">
+    SELECT bucket AS name, SUM(cnt) AS `value` FROM (
+      SELECT CASE
+               WHEN pay_amount &lt; 1000 THEN '0-1000'
+               WHEN pay_amount &lt; 3000 THEN '1000-3000'
+               WHEN pay_amount &lt; 5000 THEN '3000-5000'
+               WHEN pay_amount &lt; 8000 THEN '5000-8000'
+               ELSE '8000以上'
+             END AS bucket, 1 AS cnt
+      FROM dwd_order_detail
+      WHERE deleted = 0 AND pay_status IN (1, 2)
+        AND pay_time &gt;= #{q.startTime} AND pay_time &lt; #{q.endTime}
+        <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+        <if test="q.productId != null">AND product_id = #{q.productId}</if>
+        <include refid="dataPermission"/>
+    ) t GROUP BY bucket
+    ORDER BY FIELD(bucket, '0-1000', '1000-3000', '3000-5000', '5000-8000', '8000以上')
+  </select>
+
+  <select id="selectLeadFirstResponseDistribution" resultType="com.yunlan.analysis.vo.RankItemVO">
+    SELECT bucket AS name, SUM(cnt) AS `value` FROM (
+      SELECT CASE
+               WHEN first_contact_minutes &lt;= 5 THEN '5分钟内'
+               WHEN first_contact_minutes &lt;= 15 THEN '5-15分钟'
+               WHEN first_contact_minutes &lt;= 30 THEN '15-30分钟'
+               WHEN first_contact_minutes &lt;= 60 THEN '30-60分钟'
+               ELSE '60分钟以上'
+             END AS bucket, 1 AS cnt
+      FROM dwd_lead_detail
+      WHERE deleted = 0 AND first_contact_minutes IS NOT NULL
+        AND source_created_time &gt;= #{q.startTime} AND source_created_time &lt; #{q.endTime}
+        <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+        <include refid="dataPermission"/>
+    ) t GROUP BY bucket
+    ORDER BY FIELD(bucket, '5分钟内', '5-15分钟', '15-30分钟', '30-60分钟', '60分钟以上')
+  </select>
+
+  <select id="selectCustomerFieldDistribution" resultType="com.yunlan.analysis.vo.RankItemVO">
+    SELECT ${field} AS name, COUNT(*) AS `value`
+    FROM dwd_customer_detail
+    WHERE deleted = 0
+      AND source_created_time &gt;= #{q.startTime} AND source_created_time &lt; #{q.endTime}
+      <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+      <if test="q.productId != null">AND product_id = #{q.productId}</if>
+      <include refid="dataPermission"/>
+    GROUP BY ${field}
+    ORDER BY `value` DESC
+  </select>
+
+  <select id="selectCustomerValueSegmentation" resultType="com.yunlan.analysis.vo.RankItemVO">
+    SELECT bucket AS name, SUM(cnt) AS `value` FROM (
+      SELECT CASE
+               WHEN total_paid_amount = 0 THEN '未付费'
+               WHEN total_paid_amount &lt; 3000 THEN '3000以下'
+               WHEN total_paid_amount &lt; 6000 THEN '3000-6000'
+               WHEN total_paid_amount &lt; 10000 THEN '6000-10000'
+               ELSE '10000以上'
+             END AS bucket, 1 AS cnt
+      FROM dwd_customer_detail
+      WHERE deleted = 0
+        AND source_created_time &gt;= #{q.startTime} AND source_created_time &lt; #{q.endTime}
+        <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+        <include refid="dataPermission"/>
+    ) t GROUP BY bucket
+    ORDER BY FIELD(bucket, '未付费', '3000以下', '3000-6000', '6000-10000', '10000以上')
+  </select>
+
+  <select id="selectRefundAmountRange" resultType="com.yunlan.analysis.vo.RankItemVO">
+    SELECT bucket AS name, SUM(cnt) AS `value` FROM (
+      SELECT CASE
+               WHEN refund_amount &lt; 500 THEN '500以下'
+               WHEN refund_amount &lt; 1000 THEN '500-1000'
+               WHEN refund_amount &lt; 2000 THEN '1000-2000'
+               WHEN refund_amount &lt; 5000 THEN '2000-5000'
+               ELSE '5000以上'
+             END AS bucket, 1 AS cnt
+      FROM dwd_refund_detail
+      WHERE deleted = 0
+        AND refund_time &gt;= #{q.startTime} AND refund_time &lt; #{q.endTime}
+        <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+        <if test="q.productId != null">AND product_id = #{q.productId}</if>
+        <include refid="dataPermission"/>
+    ) t GROUP BY bucket
+    ORDER BY FIELD(bucket, '500以下', '500-1000', '1000-2000', '2000-5000', '5000以上')
+  </select>
+
+</mapper>

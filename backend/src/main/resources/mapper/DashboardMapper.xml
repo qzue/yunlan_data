@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunlan.analysis.mapper.DashboardMapper">
+
+  <!-- 数据权限片段：salesUserIds 与 deptIds 同时存在时 AND 叠加；两者都为空时返回空集 -->
+  <sql id="dataPermission">
+    <if test="p != null and !p.allData">
+      <if test="p.salesUserIds != null and p.salesUserIds.size() > 0">
+        AND sales_user_id IN
+        <foreach collection="p.salesUserIds" item="i" open="(" separator="," close=")">#{i}</foreach>
+      </if>
+      <if test="p.deptIds != null and p.deptIds.size() > 0">
+        AND dept_id IN
+        <foreach collection="p.deptIds" item="i" open="(" separator="," close=")">#{i}</foreach>
+      </if>
+      <if test="(p.salesUserIds == null or p.salesUserIds.size() == 0)
+                and (p.deptIds == null or p.deptIds.size() == 0)">
+        AND 1 = 0
+      </if>
+    </if>
+  </sql>
+
+  <sql id="commonDimFilter">
+    <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+    <if test="q.productId != null">AND product_id = #{q.productId}</if>
+  </sql>
+
+  <!-- 时间粒度分组表达式（作用于已按 stat_date 过滤的汇总行，不影响索引） -->
+  <sql id="granularityExpr">
+    <choose>
+      <when test="q.timeGranularity == 'MONTH'">DATE_FORMAT(stat_date, '%Y-%m')</when>
+      <when test="q.timeGranularity == 'YEAR'">DATE_FORMAT(stat_date, '%Y')</when>
+      <when test="q.timeGranularity == 'QUARTER'">CONCAT(YEAR(stat_date), '-Q', QUARTER(stat_date))</when>
+      <when test="q.timeGranularity == 'WEEK'">DATE_FORMAT(stat_date, '%x-W%v')</when>
+      <otherwise>DATE_FORMAT(stat_date, '%Y-%m-%d')</otherwise>
+    </choose>
+  </sql>
+
+  <select id="selectSalesSummary" resultType="java.util.HashMap">
+    SELECT
+      IFNULL(SUM(sales_amount), 0)     AS salesAmount,
+      IFNULL(SUM(pay_amount), 0)       AS payAmount,
+      IFNULL(SUM(refund_amount), 0)    AS refundAmount,
+      IFNULL(SUM(actual_amount), 0)    AS actualAmount,
+      IFNULL(SUM(order_count), 0)      AS orderCount,
+      IFNULL(SUM(paid_order_count), 0) AS paidOrderCount
+    FROM dws_sales_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <include refid="commonDimFilter"/>
+    <include refid="dataPermission"/>
+  </select>
+
+  <select id="selectLeadSummary" resultType="java.util.HashMap">
+    SELECT
+      IFNULL(SUM(lead_count), 0)           AS leadCount,
+      IFNULL(SUM(valid_lead_count), 0)     AS validLeadCount,
+      IFNULL(SUM(converted_lead_count), 0) AS convertedLeadCount
+    FROM dws_lead_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <include refid="commonDimFilter"/>
+    <include refid="dataPermission"/>
+  </select>
+
+  <select id="selectCustomerSummary" resultType="java.util.HashMap">
+    SELECT
+      IFNULL(SUM(new_customer_count), 0)  AS newCustomerCount,
+      IFNULL(SUM(deal_customer_count), 0) AS dealCustomerCount
+    FROM dws_customer_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <include refid="commonDimFilter"/>
+    <include refid="dataPermission"/>
+  </select>
+
+  <select id="selectCostSummary" resultType="java.util.HashMap">
+    SELECT IFNULL(SUM(cost_amount), 0) AS costAmount
+    FROM dwd_channel_cost_detail
+    WHERE cost_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <if test="q.channelId != null">AND channel_id = #{q.channelId}</if>
+  </select>
+
+  <select id="selectSalesTrend" resultType="com.yunlan.analysis.vo.TrendPointVO">
+    SELECT <include refid="granularityExpr"/> AS `date`,
+           IFNULL(SUM(sales_amount), 0) AS `value`
+    FROM dws_sales_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <include refid="commonDimFilter"/>
+    <include refid="dataPermission"/>
+    GROUP BY `date`
+    ORDER BY `date`
+  </select>
+
+  <select id="selectOrderTrend" resultType="com.yunlan.analysis.vo.TrendPointVO">
+    SELECT <include refid="granularityExpr"/> AS `date`,
+           IFNULL(SUM(order_count), 0) AS `value`
+    FROM dws_sales_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <include refid="commonDimFilter"/>
+    <include refid="dataPermission"/>
+    GROUP BY `date`
+    ORDER BY `date`
+  </select>
+
+  <select id="selectLeadTrend" resultType="com.yunlan.analysis.vo.TrendPointVO">
+    SELECT <include refid="granularityExpr"/> AS `date`,
+           IFNULL(SUM(lead_count), 0) AS `value`
+    FROM dws_lead_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <include refid="commonDimFilter"/>
+    <include refid="dataPermission"/>
+    GROUP BY `date`
+    ORDER BY `date`
+  </select>
+
+  <select id="selectCustomerTrend" resultType="com.yunlan.analysis.vo.TrendPointVO">
+    SELECT <include refid="granularityExpr"/> AS `date`,
+           IFNULL(SUM(new_customer_count), 0) AS `value`
+    FROM dws_customer_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <include refid="commonDimFilter"/>
+    <include refid="dataPermission"/>
+    GROUP BY `date`
+    ORDER BY `date`
+  </select>
+
+  <select id="selectRanking" resultType="com.yunlan.analysis.vo.RankItemVO">
+    SELECT
+    <choose>
+      <when test="rankBy == 'dept'">dept_name AS name,</when>
+      <when test="rankBy == 'channel'">channel_name AS name,</when>
+      <when test="rankBy == 'product'">product_name AS name,</when>
+      <otherwise>sales_user_name AS name,</otherwise>
+    </choose>
+      IFNULL(SUM(sales_amount), 0) AS `value`,
+      IFNULL(SUM(paid_order_count), 0) AS `count`
+    FROM dws_sales_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <choose>
+      <when test="rankBy == 'dept'">AND dept_id &gt; 0</when>
+      <when test="rankBy == 'channel'">AND channel_id &gt; 0</when>
+      <when test="rankBy == 'product'">AND product_id &gt; 0</when>
+      <otherwise>AND sales_user_id &gt; 0</otherwise>
+    </choose>
+    <include refid="commonDimFilter"/>
+    <include refid="dataPermission"/>
+    GROUP BY
+    <choose>
+      <when test="rankBy == 'dept'">dept_id, dept_name</when>
+      <when test="rankBy == 'channel'">channel_id, channel_name</when>
+      <when test="rankBy == 'product'">product_id, product_name</when>
+      <otherwise>sales_user_id, sales_user_name</otherwise>
+    </choose>
+    ORDER BY `value` DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectFunnelSummary" resultType="java.util.HashMap">
+    SELECT
+      IFNULL(SUM(impression_count), 0)    AS impressionCount,
+      IFNULL(SUM(click_count), 0)         AS clickCount,
+      IFNULL(SUM(form_count), 0)          AS formCount,
+      IFNULL(SUM(lead_count), 0)          AS leadCount,
+      IFNULL(SUM(valid_lead_count), 0)    AS validLeadCount,
+      IFNULL(SUM(customer_count), 0)      AS customerCount,
+      IFNULL(SUM(deal_customer_count), 0) AS dealCustomerCount,
+      IFNULL(SUM(order_count), 0)         AS orderCount,
+      IFNULL(SUM(paid_order_count), 0)    AS paidOrderCount
+    FROM dws_funnel_daily
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <include refid="commonDimFilter"/>
+    <include refid="dataPermission"/>
+  </select>
+
+</mapper>

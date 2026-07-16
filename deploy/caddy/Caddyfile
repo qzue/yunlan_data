@@ -1,0 +1,26 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	# 生产环境由公网入口直接代理 API，避免经过前端 Nginx 后丢失真实客户端 IP。
+	# Caddy 会重建可信的 X-Forwarded-* 请求头，供 Spring 的 forward-headers-strategy 使用。
+	@api path /api /api/*
+	handle @api {
+		reverse_proxy backend:8080
+	}
+
+	handle {
+		reverse_proxy frontend:8080
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

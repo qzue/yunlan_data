@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunlan.analysis.engine.GenericAnalysisMapper">
+
+  <select id="aggregate" resultType="java.util.LinkedHashMap">
+    SELECT ${selectExpr}
+    FROM ${table}
+    WHERE stat_date BETWEEN #{q.startDate} AND #{q.endDate} AND deleted = 0
+    <!-- 业务维度过滤：仅当表登记了对应维度时生效 -->
+    <if test="dims.contains('channel') and q.channelId != null">AND channel_id = #{q.channelId}</if>
+    <if test="dims.contains('product') and q.productId != null">AND product_id = #{q.productId}</if>
+    <if test="dims.contains('channelType') and q.channelType != null">AND channel_type = #{q.channelType}</if>
+    <if test="dims.contains('productCategory') and q.productCategory != null and q.productCategory != ''">
+      AND product_category = #{q.productCategory}
+    </if>
+    <if test="dims.contains('province') and q.province != null and q.province != ''">AND province = #{q.province}</if>
+    <if test="dims.contains('city') and q.city != null and q.city != ''">AND city = #{q.city}</if>
+    <!-- 数据权限：salesUserIds 与 deptIds 同时存在时 AND 叠加，均为空时返回空集 -->
+    <if test="p != null and !p.allData">
+      <if test="p.salesUserIds != null and p.salesUserIds.size() > 0">
+        AND sales_user_id IN
+        <foreach collection="p.salesUserIds" item="i" open="(" separator="," close=")">#{i}</foreach>
+      </if>
+      <if test="p.deptIds != null and p.deptIds.size() > 0">
+        AND dept_id IN
+        <foreach collection="p.deptIds" item="i" open="(" separator="," close=")">#{i}</foreach>
+      </if>
+      <if test="(p.salesUserIds == null or p.salesUserIds.size() == 0)
+                and (p.deptIds == null or p.deptIds.size() == 0)">
+        AND 1 = 0
+      </if>
+    </if>
+    <if test="extraWhere != null and extraWhere != ''">AND ${extraWhere}</if>
+    <if test="groupExpr != null and groupExpr != ''">GROUP BY ${groupExpr}</if>
+    <if test="orderExpr != null and orderExpr != ''">ORDER BY ${orderExpr}</if>
+    <if test="limit != null">LIMIT #{limit}</if>
+  </select>
+
+</mapper>

@@ -1,0 +1,10 @@
+node_modules
+.DS_Store
+dist
+dist-ssr
+*.local
+.cursorrules
+
+# Auto-generated runtime metadata
+# Type declarations are committed because `vue-tsc` runs before Vite can regenerate them.
+.auto-import.json

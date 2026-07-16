@@ -1,0 +1,31 @@
+services:
+  backend:
+    environment:
+      AUTH_COOKIE_SECURE: "true"
+      MANAGEMENT_PORT: "9090"
+      CORS_ALLOWED_ORIGIN_PATTERNS: https://${DOMAIN:?请设置正式域名}
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9090/actuator/health/readiness"]
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?请设置正式域名}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - yunlan-caddy-data:/data
+      - yunlan-caddy-config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+
+volumes:
+  yunlan-caddy-data:
+  yunlan-caddy-config:

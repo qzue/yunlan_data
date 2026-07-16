@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+BASE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+MAVEN_VERSION=3.9.9
+MAVEN_CACHE="${MAVEN_USER_HOME:-$HOME/.m2}/wrapper/dists/apache-maven-$MAVEN_VERSION"
+MAVEN_HOME="$MAVEN_CACHE/apache-maven-$MAVEN_VERSION"
+ARCHIVE="$MAVEN_CACHE/apache-maven-$MAVEN_VERSION-bin.tar.gz"
+DOWNLOAD_URL="https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$MAVEN_VERSION/apache-maven-$MAVEN_VERSION-bin.tar.gz"
+
+if [ ! -x "$MAVEN_HOME/bin/mvn" ]; then
+  mkdir -p "$MAVEN_CACHE"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$DOWNLOAD_URL" -o "$ARCHIVE"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q "$DOWNLOAD_URL" -O "$ARCHIVE"
+  else
+    echo "需要 curl 或 wget 下载 Maven $MAVEN_VERSION" >&2
+    exit 1
+  fi
+  tar -xzf "$ARCHIVE" -C "$MAVEN_CACHE"
+fi
+
+exec "$MAVEN_HOME/bin/mvn" -f "$BASE_DIR/pom.xml" "$@"
