@@ -55,7 +55,7 @@ jobs:
         env:
           MYSQL_ROOT_PASSWORD: ci-root-password
         options: >-
-          --health-cmd="mysqladmin ping -h localhost -uroot -pci-root-password --silent"
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-root-password --silent"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=30
@@ -66,24 +66,24 @@ jobs:
         run: |
           set -euo pipefail
           for file in sql/0[0-9]_*.sql; do
-            docker exec -i ${{ job.services.mysql.id }} mysql -uroot -pci-root-password < "$file"
+            docker exec -i ${{ job.services.mysql.id }} mysql -h127.0.0.1 -uroot -pci-root-password < "$file"
           done
-          test "$(docker exec ${{ job.services.mysql.id }} mysql -uroot -pci-root-password -Nse 'SELECT COUNT(*) FROM yunlan.sys_user')" = "0"
+          test "$(docker exec ${{ job.services.mysql.id }} mysql -h127.0.0.1 -uroot -pci-root-password -Nse 'SELECT COUNT(*) FROM yunlan.sys_user')" = "0"
       - name: Verify Flyway upgrade migrations
         shell: bash
         run: |
           set -euo pipefail
           for file in backend/src/main/resources/db/migration/V*.sql; do
-            docker exec -i ${{ job.services.mysql.id }} mysql -uroot -pci-root-password yunlan < "$file"
+            docker exec -i ${{ job.services.mysql.id }} mysql -h127.0.0.1 -uroot -pci-root-password yunlan < "$file"
           done
-          test "$(docker exec ${{ job.services.mysql.id }} mysql -uroot -pci-root-password -Nse "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='yunlan' AND table_name='sys_user' AND column_name='token_version'")" = "1"
-          test "$(docker exec ${{ job.services.mysql.id }} mysql -uroot -pci-root-password -Nse "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='yunlan'")" -ge "6"
+          test "$(docker exec ${{ job.services.mysql.id }} mysql -h127.0.0.1 -uroot -pci-root-password -Nse "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='yunlan' AND table_name='sys_user' AND column_name='token_version'")" = "1"
+          test "$(docker exec ${{ job.services.mysql.id }} mysql -h127.0.0.1 -uroot -pci-root-password -Nse "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='yunlan'")" -ge "6"
       - name: Verify explicit demo initialization
         shell: bash
         run: |
           set -euo pipefail
-          docker exec -i ${{ job.services.mysql.id }} mysql -uroot -pci-root-password < sql/10_demo_data.sql
-          test "$(docker exec ${{ job.services.mysql.id }} mysql -uroot -pci-root-password -Nse 'SELECT COUNT(*) FROM yunlan.sys_user')" = "9"
+          docker exec -i ${{ job.services.mysql.id }} mysql -h127.0.0.1 -uroot -pci-root-password < sql/10_demo_data.sql
+          test "$(docker exec ${{ job.services.mysql.id }} mysql -h127.0.0.1 -uroot -pci-root-password -Nse 'SELECT COUNT(*) FROM yunlan.sys_user')" = "9"
 
   containers:
     runs-on: ubuntu-latest
