@@ -19,7 +19,7 @@
     "lint:prettier": "prettier --write \"**/*.{js,cjs,ts,json,tsx,css,less,scss,vue,html,md}\"",
     "lint:stylelint": "stylelint  \"**/*.{css,scss,vue}\" --fix",
     "lint:style": "stylelint \"src/**/*.{css,scss,vue}\"",
-    "check": "node scripts/generate-icon-subset.mjs && eslint && stylelint \"src/**/*.{css,scss,vue}\" && vue-tsc --noEmit && tsx --test tests/*.test.ts && vite build",
+    "check": "node scripts/generate-icon-subset.mjs && vite build && eslint && stylelint \"src/**/*.{css,scss,vue}\" && vue-tsc --noEmit && tsx --test tests/*.test.ts",
     "lint:lint-staged": "lint-staged",
     "prepare": "husky",
     "commit": "git-cz",
